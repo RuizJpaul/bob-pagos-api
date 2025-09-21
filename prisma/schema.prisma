@@ -1,0 +1,140 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/* ==== ENUMS ==== */
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum AuctionStatus {
+  UPCOMING
+  LIVE
+  ENDED
+  CLOSED
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  SUBMITTED
+  PENDING_VALIDATION
+  VALIDATED
+  REJECTED
+  REFUNDED
+}
+
+enum TransactionType {
+  DEPOSIT_GUARANTEE
+  RELEASE_GUARANTEE
+  APPLY_PURCHASE
+  REFUND
+  PENALTY
+  OTHER
+}
+
+/* Dirección de la transacción: cómo afecta al balance del usuario */
+enum TransactionDirection {
+  CREDIT  // incrementa balance disponible (o total)
+  DEBIT   // decrementa balance
+}
+
+/* ==== MODELS ==== */
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  role         UserRole      @default(USER)
+  createdAt    DateTime      @default(now())
+
+  payments     Payment[]
+  transactions Transaction[]
+  account      Account?
+  validatedPayments Payment[] @relation("PaymentValidator")
+}
+
+model Account {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String   @unique
+  balance   Decimal  @db.Decimal(20,2) @default("0.00")  // total funds (incluye lo bloqueado)
+  locked    Decimal  @db.Decimal(20,2) @default("0.00")  // fondos retenidos (garantías)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // transacciones vinculadas para auditoría
+  transactions Transaction[] @relation("AccountTransactions")
+}
+
+model Auction {
+  id          String   @id @default(cuid())
+  title       String   @unique
+  description String?
+  startAt     DateTime
+  endAt       DateTime
+  status      AuctionStatus @default(UPCOMING)
+  createdAt   DateTime @default(now())
+
+  payments     Payment[]
+  transactions Transaction[]
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  user          User          @relation(fields: [userId], references: [id])
+  userId        String
+  auction       Auction?      @relation(fields: [auctionId], references: [id])
+  auctionId     String?
+  amount        Decimal       @db.Decimal(20,2)
+  currency      String        @default("USD")
+  method        PaymentMethod @default(BANK_TRANSFER)
+  status        PaymentStatus @default(SUBMITTED)
+  reference     String?
+  receiptUrl    String?
+  createdAt     DateTime      @default(now())
+  validatedAt   DateTime?
+  validatedById String?
+  validatedBy   User?         @relation("PaymentValidator", fields: [validatedById], references: [id])
+  notes         String?
+
+  // relación 1:1 con Transaction
+  transaction   Transaction?  @relation("PaymentTransaction")
+  transactionId String? @unique
+}
+
+model Transaction {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+
+  // relación 1:1 con Payment
+  payment   Payment? @relation("PaymentTransaction", fields: [paymentId], references: [id])
+  paymentId String?  @unique
+
+  auction   Auction? @relation(fields: [auctionId], references: [id])
+  auctionId String?
+
+  account   Account? @relation("AccountTransactions", fields: [accountId], references: [id])
+  accountId String?
+
+  type        TransactionType
+  direction   TransactionDirection
+  amount      Decimal @db.Decimal(20,2)
+  currency    String  @default("USD")
+  createdAt   DateTime @default(now())
+  note        String?
+}
